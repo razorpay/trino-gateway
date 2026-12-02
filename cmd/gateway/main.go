@@ -202,7 +202,7 @@ func startApiServer(ctx *context.Context) *http.Server {
 
 	// Serve the current git commit hash
 	mux.HandleFunc("/commit.txt", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprintf(w, boot.Config.App.GitCommitHash)
+		_, _ = fmt.Fprint(w, boot.Config.App.GitCommitHash)
 	})
 
 	fs := http.FileServer(http.Dir("./third_party/swaggerui"))
