@@ -11,7 +11,7 @@ paths:
 - Transactions are rejected: any `X-Trino-Transaction-Id` other than empty/"NONE" returns 400.
 - Both `X-Trino-*` and `X-Presto-*` headers are accepted (backward compatibility).
 - Query records are saved asynchronously via goroutine — failures don't affect client responses but create audit gaps.
-- Hardcoded exempted users list in `auth.go:AuthHandler()` bypasses external auth validation — requires code changes to update.
+- `auth.go:AuthHandler()` validates every BasicAuth caller against the external provider, even on non-delegated ports — never add a username-based skip. Non-delegated ports still pass requests without BasicAuth.
 - Director errors are communicated to ModifyResponse via invalid host trick (`response-error-{code}-{msg}`) since httputil.ReverseProxy doesn't support error return from Director.
 
 For full context: `.agents/skills/repo-skill/modules/domain/router.md`
