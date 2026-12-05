@@ -55,18 +55,15 @@ The Router is the HTTP reverse proxy that sits between Trino clients and Trino b
 **Code:** `response.go:ProcessResponse()` — the `go func()` block.
 **Revisit if:** Query record save failures become frequent; add a retry queue or synchronous fallback.
 
-### D4: Hardcoded Exempted Users List in Auth Handler
+### D4: No Username-Based Auth Exemptions
 
-**Context:** When auth delegation is NOT enabled for a port, BasicAuth users are still validated — except for a hardcoded list of service accounts.
-**Decision:** A hardcoded string slice of exempted usernames bypasses authentication entirely (no password check, no validation provider call).
-**Alternatives considered:**
-- **Config-driven exemption list:** Move to config file — likely the intended future state (there is a `// whacky stuff` comment).
-- **Policy-based exemption:** Use the policy API — would require a new policy type.
+**Context:** A hardcoded slice of exempted service-account usernames used to skip the password check, the X-Trino-User match and the `Authorization` strip on non-delegated ports. It was flagged as an auth bypass (ISS-3925810): the usernames were in source, so any caller could use one with any password and pick the principal.
+**Decision:** The list was removed. Any BasicAuth credentials presented on a non-delegated port are validated against the external provider, with no client-selectable skip.
 **Trade-offs:**
-- Gained: Quick unblock for service accounts that cannot integrate with the auth provider.
-- Lost: Requires code change + redeploy to add/remove exempted users. Security risk: any request with an exempted username and BasicAuth skips all authentication.
-**Code:** `auth.go:AuthHandler()` — the `exemptedUsers` slice in the `else` branch.
-**Revisit if:** Any new service account needs exemption (currently requires code change), or security audit flags this pattern.
+- Gained: A client-supplied username can no longer select a "skip authentication" path.
+- Lost: Service accounts that send BasicAuth must hold a credential the validation provider accepts.
+**Code:** `auth.go:AuthHandler()` — the non-delegated (`else`) branch.
+**Revisit if:** Requests without BasicAuth on non-delegated ports (still passed through) need to be authenticated too.
 
 ### D5: Context-Based Data Sharing Between Director and ModifyResponse
 
@@ -156,8 +153,7 @@ The Router is the HTTP reverse proxy that sits between Trino clients and Trino b
 | Flow | Trigger | Key Functions | Decision Points | Outcome |
 |------|---------|---------------|-----------------|---------|
 | Delegated auth enabled (common) | Policy says port requires auth | `auth.go:AuthHandler()` -> `auth.go:isAuthDelegated()` -> `auth.go:Authenticate()` | DP7, DP8 | Validated via external provider or cache |
-| Non-delegated + exempted user (common) | BasicAuth with exempted username | `auth.go:AuthHandler()` | DP9 | Bypasses auth entirely |
-| Non-delegated + normal user (common) | BasicAuth with non-exempted username | `auth.go:AuthHandler()` -> `auth.go:Authenticate()` | DP7, DP8 | Validated via external provider or cache |
+| Non-delegated + BasicAuth (common) | BasicAuth with any username | `auth.go:AuthHandler()` -> `auth.go:Authenticate()` | DP7, DP8 | Validated via external provider or cache |
 | No password (rare) | Empty password field | `auth.go:AuthHandler()` | - | 401 Unauthorized |
 
 **Decision Points:**
@@ -169,7 +165,7 @@ The Router is the HTTP reverse proxy that sits between Trino clients and Trino b
 - **DP6: Query Record Creation** — Only `QueryRequest` (new query submissions) trigger async saves; `UiRequest`, `ApiRequest`, `QueryApiRequest` do not. Why: Only new queries need their backend mapping recorded for future follow-up routing.
 - **DP7: Auth Cache Check** — In-memory cache with configurable TTL checked before calling external validation provider. Why: Avoid round-trip to auth provider on every request from the same user.
 - **DP8: External Auth Validation** — Delegates to an external token validation service (`ValidationProviderURL`). Why: Gateway does not own user credentials; auth is managed by a central identity service.
-- **DP9: Exempted User Bypass** — Hardcoded service account list skips all auth. Why: Legacy service accounts that cannot integrate with the auth provider (see D4).
+- **DP9: Non-Delegated Pass-Through** — On non-delegated ports only requests without BasicAuth skip validation; BasicAuth is always validated, for every username (see D4).
 
 ---
 
@@ -191,7 +187,7 @@ The Router is the HTTP reverse proxy that sits between Trino clients and Trino b
 
 | Service | When Called | What Breaks If Down |
 |---------|-------------|---------------------|
-| Auth Validation Provider (`ValidationProviderURL`) | User authentication when auth is delegated or non-exempted | Users cannot authenticate; requests get 404 (error) or 401 |
+| Auth Validation Provider (`ValidationProviderURL`) | User authentication when auth is delegated, or BasicAuth is sent on a non-delegated port | Users cannot authenticate; requests get 404 (error) or 401 |
 
 ### Outbound — Router proxies to Trino Backends
 
@@ -220,6 +216,6 @@ The Router is the HTTP reverse proxy that sits between Trino clients and Trino b
 
 4. **Redirect rewriting is incomplete.** `response.go:handleRedirect()` has a comment "This needs more testing with looker" and forces `http://` scheme regardless of the original scheme. This may break HTTPS setups.
 
-5. **BasicAuth username mismatch check has different behavior.** When auth IS delegated: mismatch between BasicAuth username and X-Trino-User header returns 401. When auth is NOT delegated: exempted users skip this check entirely, meaning the X-Trino-User header could be anything.
+5. **BasicAuth username mismatch check has different behavior.** When auth IS delegated: mismatch between BasicAuth username and X-Trino-User header returns 401. When auth is NOT delegated: the same 401 applies to every BasicAuth request, but a request with no BasicAuth is passed through with whatever X-Trino-User it carries.
 
 6. **ApiRequest (GET /v1/info, /v1/status) returns nil.** `request.go:ProcessRequest()` returns `(nil, nil)` for ApiRequest — no routing happens. This means health-check endpoints currently do not get proxied to any backend. The `// TODO` comment confirms this is incomplete.

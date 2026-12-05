@@ -139,7 +139,7 @@ Auth delegation is **per-port**, controlled by policy configuration (`Policy.is_
 3. Caches valid auth in-memory with configurable TTL (`Config.Auth.Router.DelegatedAuth.CacheTTLMinutes`)
 4. Strips `Authorization` header before forwarding to Trino backend
 
-**Gotcha (Exempted Users):** When auth delegation is NOT enabled for a port, there is still a hardcoded list of exempted usernames that bypass authentication entirely. See `auth.go:AuthHandler()`. For all other users with Basic Auth on non-delegated ports, credentials are still validated against the external provider.
+**Gotcha (Non-delegated ports):** On ports without auth delegation, requests without BasicAuth pass through, but any BasicAuth credentials presented are always validated against the external provider (username must match X-Trino-User, `Authorization` is stripped, empty password is rejected). No username is exempt. See `auth.go:AuthHandler()`.
 
 ### Query Recording (Async, Fire-and-Forget)
 

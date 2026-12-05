@@ -46,7 +46,7 @@ The proxy calls its own Twirp API via localhost for routing decisions — this i
 - Table `groups_` has underscore suffix — MySQL reserved keyword. Never rename it.
 - Read endpoints (`/Get*`, `/List*`) skip auth via substring match. Write endpoints require `X-Auth-Key`.
 - Validation is commented out across all entities — no runtime business-rule checks exist.
-- Router auth has hardcoded exempted service accounts in `router/auth.go` — code change required to update.
+- Router auth (`router/auth.go`) validates every BasicAuth caller, on delegated and non-delegated ports alike — no username is exempt. Non-delegated ports still pass requests that carry no BasicAuth.
 - Auth delegation fails open on error — availability over security design choice.
 - Query records saved async (goroutine) — audit gaps possible on failures.
 - Health check HTTP status code check in `monitor/trino.go` has a tautology bug (never rejects).
