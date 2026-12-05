@@ -2,6 +2,8 @@ package router
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +37,18 @@ func (f *fakeAuthService) Authenticate(_ *context.Context, username string, pass
 		return false, f.err
 	}
 	return username == f.validUser && password == f.validPassword, nil
+}
+
+// testPassword returns a throwaway password generated at runtime, so the
+// tests carry no credential literals. Two calls never return the same value.
+func testPassword(t *testing.T) string {
+	t.Helper()
+
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatalf("failed to generate test password: %v", err)
+	}
+	return hex.EncodeToString(b)
 }
 
 type authHandlerResult struct {
@@ -94,10 +108,11 @@ var formerlyExemptedUsers = []string{
 func Test_AuthHandler_NonDelegated_FormerlyExemptUserWithWrongPasswordIsRejected(t *testing.T) {
 	for _, user := range formerlyExemptedUsers {
 		t.Run(user, func(t *testing.T) {
-			authSvc := &fakeAuthService{validUser: user, validPassword: "correct"}
+			authSvc := &fakeAuthService{validUser: user, validPassword: testPassword(t)}
+			wrongPassword := testPassword(t)
 
 			res := runNonDelegatedAuthHandler(t, authSvc, func(req *http.Request) {
-				req.SetBasicAuth(user, "wrong")
+				req.SetBasicAuth(user, wrongPassword)
 				req.Header.Set("X-Trino-User", user)
 			})
 
@@ -108,10 +123,11 @@ func Test_AuthHandler_NonDelegated_FormerlyExemptUserWithWrongPasswordIsRejected
 }
 
 func Test_AuthHandler_NonDelegated_FormerlyExemptUserCannotSpoofPrincipal(t *testing.T) {
-	authSvc := &fakeAuthService{validUser: "care", validPassword: "correct"}
+	password := testPassword(t)
+	authSvc := &fakeAuthService{validUser: "care", validPassword: password}
 
 	res := runNonDelegatedAuthHandler(t, authSvc, func(req *http.Request) {
-		req.SetBasicAuth("care", "correct")
+		req.SetBasicAuth("care", password)
 		req.Header.Set("X-Trino-User", "admin")
 	})
 
@@ -120,10 +136,11 @@ func Test_AuthHandler_NonDelegated_FormerlyExemptUserCannotSpoofPrincipal(t *tes
 }
 
 func Test_AuthHandler_NonDelegated_FormerlyExemptUserWithValidPasswordIsProxiedWithoutAuthorization(t *testing.T) {
-	authSvc := &fakeAuthService{validUser: "care", validPassword: "correct"}
+	password := testPassword(t)
+	authSvc := &fakeAuthService{validUser: "care", validPassword: password}
 
 	res := runNonDelegatedAuthHandler(t, authSvc, func(req *http.Request) {
-		req.SetBasicAuth("care", "correct")
+		req.SetBasicAuth("care", password)
 		req.Header.Set("X-Trino-User", "care")
 	})
 
@@ -146,10 +163,11 @@ func Test_AuthHandler_NonDelegated_EmptyPasswordIsRejectedWithoutCallingProvider
 }
 
 func Test_AuthHandler_NonDelegated_RegularUserWithValidPasswordIsProxied(t *testing.T) {
-	authSvc := &fakeAuthService{validUser: "someone@razorpay.com", validPassword: "correct"}
+	password := testPassword(t)
+	authSvc := &fakeAuthService{validUser: "someone@razorpay.com", validPassword: password}
 
 	res := runNonDelegatedAuthHandler(t, authSvc, func(req *http.Request) {
-		req.SetBasicAuth("someone@razorpay.com", "correct")
+		req.SetBasicAuth("someone@razorpay.com", password)
 		req.Header.Set("X-Trino-User", "someone@razorpay.com")
 	})
 
@@ -171,10 +189,11 @@ func Test_AuthHandler_NonDelegated_RequestWithoutBasicAuthIsStillProxied(t *test
 }
 
 func Test_AuthHandler_NonDelegated_ProviderErrorIsNotProxied(t *testing.T) {
+	password := testPassword(t)
 	authSvc := &fakeAuthService{err: errors.New("validation provider unreachable")}
 
 	res := runNonDelegatedAuthHandler(t, authSvc, func(req *http.Request) {
-		req.SetBasicAuth("care", "correct")
+		req.SetBasicAuth("care", password)
 		req.Header.Set("X-Trino-User", "care")
 	})
 
