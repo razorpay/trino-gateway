@@ -65,7 +65,7 @@ The core routing engine built on Go's `httputil.ReverseProxy`:
 - `request.go:ParseClientRequest()` -- Classifies incoming HTTP into `QueryRequest` (POST /v1/statement), `QueryApiRequest` (DELETE /v1/query), `UiRequest` (GET ui/), or `ApiRequest` (GET v1/info|status).
 - `request.go:evaluateRoutingBackend()` -- Two-phase routing: (1) Policy evaluation resolves groups, (2) Group evaluation selects a backend.
 - `response.go:ProcessResponse()` -- Extracts query ID from Trino response, asynchronously saves query record for routing continuity.
-- `auth.go:AuthHandler()` -- Per-request auth middleware. Checks if port has delegated auth enabled. Supports BasicAuth and Trino custom headers (X-Trino-User/X-Trino-Password). Has a hardcoded exempted users list for legacy compatibility.
+- `auth.go:AuthHandler()` -- Per-request auth middleware. Checks if port has delegated auth enabled. Supports BasicAuth and Trino custom headers (X-Trino-User/X-Trino-Password). On non-delegated ports, BasicAuth credentials are still validated; requests without BasicAuth pass through.
 
 ### monitor/ -- Backend Health Checker
 
@@ -102,7 +102,7 @@ Currently disabled (commented out in `main.go`). Built with GopherJS and Vecty. 
 
 - **Query routing continuity depends on the query audit trail** -- When a client polls for query status or cancels a query, the gateway must route that request to the same backend that received the original query. This lookup happens via `QueryApi.FindBackendForQuery()`. If the query record is missing (e.g., async save failed), the routing falls back and may hit the wrong backend.
 
-- **Hardcoded exempted users list in router auth** -- `auth.go:AuthHandler()` contains a hardcoded list of service accounts (capital-scorecard, care, datum, etc.) that bypass auth validation when auth delegation is NOT enabled. This is legacy behavior for services that send BasicAuth but should not be validated against the external provider.
+- **Non-delegated ports still validate BasicAuth** -- On ports without auth delegation, requests without BasicAuth pass through, but any BasicAuth credentials presented are always validated against the external provider (username must match X-Trino-User, `Authorization` is stripped, empty password is rejected). No username is exempt. A hardcoded exempt list of service accounts existed here until it was removed as an auth bypass (ISS-3925810).
 
 - **Monitor uses the gateway's own API, not direct DB access** -- The monitor subsystem calls `BackendApi` via Twirp to list backends and update health status, rather than accessing the database directly. This means monitor operations go through the same auth and validation path as external API calls.
 

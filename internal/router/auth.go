@@ -176,46 +176,39 @@ func (r *RouterServer) AuthHandler(ctx *context.Context, h http.Handler) http.Ha
 			}
 			h.ServeHTTP(w, req)
 		} else {
-			// whacky stuff
+			// Auth is not delegated for this port: requests without BasicAuth pass
+			// through, but any BasicAuth credentials presented are always validated.
+			// No username may skip this.
 			username, password, isBasicAuth := req.BasicAuth()
 
-			// CustomAuth
 			if isBasicAuth {
-				exemptedUsers := []string{
-					"capital-scorecard",
-					"care",
-					"cyber-helpdesk",
-					"datum",
-					"disputes",
-					"magic-checkout",
-					"partnerships",
-					"prod_api",
-					"api-service-payments.de-apps@razorpay.com",
-					"settlements",
+				if u := trinoheaders.Get(trinoheaders.User, req); u != username {
+					errorMsg := fmt.Sprintf("Username from basicauth - %s does not match with User principal - %s", username, u)
+					provider.Logger(*ctx).Debug(errorMsg)
+					http.Error(w, errorMsg, http.StatusUnauthorized)
+					return
 				}
 
-				if !utils.SliceContains(exemptedUsers, username) {
-					if u := trinoheaders.Get(trinoheaders.User, req); u != username {
-						errorMsg := fmt.Sprintf("Username from basicauth - %s does not match with User principal - %s", username, u)
-						provider.Logger(*ctx).Debug(errorMsg)
-						http.Error(w, errorMsg, http.StatusUnauthorized)
-						return
-					}
+				// Remove auth details from request
+				req.Header.Del("Authorization")
 
-					// Remove auth details from request
-					req.Header.Del("Authorization")
-					isAuthenticated, err := r.authService.Authenticate(ctx, username, password)
-					if err != nil {
-						errorMsg := fmt.Sprintf("Unable to Authenticate user: %s. Getting error - %s", username, err)
-						provider.Logger(*ctx).Error(errorMsg)
-						http.Error(w, "Unable to Authenticate the user", http.StatusNotFound)
-						return
-					}
-					if !isAuthenticated {
-						provider.Logger(*ctx).Debug(fmt.Sprintf("User - %s not authenticated", username))
-						http.Error(w, "User not authenticated", http.StatusUnauthorized)
-						return
-					}
+				if password == "" {
+					provider.Logger(*ctx).Debug("No Auth type detected")
+					http.Error(w, "Password required", http.StatusUnauthorized)
+					return
+				}
+
+				isAuthenticated, err := r.authService.Authenticate(ctx, username, password)
+				if err != nil {
+					errorMsg := fmt.Sprintf("Unable to Authenticate user: %s. Getting error - %s", username, err)
+					provider.Logger(*ctx).Error(errorMsg)
+					http.Error(w, "Unable to Authenticate the user", http.StatusNotFound)
+					return
+				}
+				if !isAuthenticated {
+					provider.Logger(*ctx).Debug(fmt.Sprintf("User - %s not authenticated", username))
+					http.Error(w, "User not authenticated", http.StatusUnauthorized)
+					return
 				}
 			}
 			h.ServeHTTP(w, req)
