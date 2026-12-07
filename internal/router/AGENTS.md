@@ -16,7 +16,7 @@ Routes Trino client queries to backend clusters via `httputil.ReverseProxy`. Eac
 - Both `X-Trino-*` and `X-Presto-*` headers accepted (backward compat).
 - Query records saved in fire-and-forget goroutine — failures don't block clients.
 - Director errors communicated via invalid host trick (`response-error-{code}-{msg}`).
-- `auth.go` has hardcoded exempted users list — code change required to update.
+- `auth.go` validates every BasicAuth caller, even on non-delegated ports — never add a username-based skip. Non-delegated ports still pass through requests without BasicAuth.
 - Auth delegation fails open on error (availability over security).
 
 ## Files
@@ -26,7 +26,7 @@ Routes Trino client queries to backend clusters via `httputil.ReverseProxy`. Eac
 | `router.go` | ReverseProxy setup with Director/ModifyResponse/ErrorHandler |
 | `request.go` | Request classification and backend resolution |
 | `response.go` | Response processing and async query record creation |
-| `auth.go` | Auth delegation, exempted users, BasicAuth handling |
+| `auth.go` | Auth delegation, BasicAuth validation |
 | `metric.go` | Prometheus counters/histograms for routing |
 | `trinoheaders/` | Trino HTTP header constants |
 

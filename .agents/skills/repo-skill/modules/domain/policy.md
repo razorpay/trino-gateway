@@ -134,13 +134,13 @@ A Policy is a routing rule that maps incoming client requests to Trino backend G
 
 **Enforced at:** `request.go:prepareReqForRouting()` -- `req.Header.Set("X-Trino-Source", s)`.
 
-### Exempted Users Bypass Auth When Delegation Is Off
+### BasicAuth Is Always Validated, Even When Delegation Is Off
 
-**Rule:** When auth delegation is NOT enabled for a port, a hardcoded list of service accounts (e.g., "capital-scorecard", "care", "settlements") bypass the username-match check between BasicAuth and X-Trino-User header.
+**Rule:** On ports without auth delegation, requests without BasicAuth pass through for the backend to authenticate, but any BasicAuth presented is always validated against the external provider (username must match X-Trino-User, `Authorization` is stripped, empty password is rejected). No username is exempt (ISS-3925810).
 
-**Why:** Legacy service accounts that send BasicAuth credentials but may not set the X-Trino-User header consistently. This is technical debt.
+**Why:** A username-based exemption let anyone who knew the username skip authentication and choose the X-Trino-User principal.
 
-**Enforced at:** `auth.go:AuthHandler()` -- hardcoded `exemptedUsers` slice.
+**Enforced at:** `auth.go:AuthHandler()` -- the non-delegated branch.
 
 ---
 
@@ -163,7 +163,7 @@ A Policy is a routing rule that maps incoming client requests to Trino backend G
 | Flow | Trigger | Key Functions | Decision Points | Outcome |
 |------|---------|---------------|-----------------|---------|
 | Auth delegated (some ports) | Every HTTP request | `auth.go:AuthHandler()` -> `auth.go:isAuthDelegated()` -> `server.go:EvaluateAuthDelegationForClient()` -> `core.go:EvaluateAuthDelegation()` | DP3 | Auth enforced via external provider |
-| Auth not delegated (most traffic) | Every HTTP request | `auth.go:AuthHandler()` -> `auth.go:isAuthDelegated()` | DP3 | Pass-through (with exempted-user logic) |
+| Auth not delegated (most traffic) | Every HTTP request | `auth.go:AuthHandler()` -> `auth.go:isAuthDelegated()` | DP3 | Pass-through without BasicAuth; BasicAuth validated |
 | Gateway API error (rare) | Policy API unreachable | `auth.go:isAuthDelegated()` | DP4 | Fails open, no auth enforced |
 
 **Decision Points:**
@@ -219,5 +219,5 @@ A Policy is a routing rule that maps incoming client requests to Trino backend G
 - **Validation is commented out.** `validation.go` is entirely commented out. There is no runtime validation of policy rule types or values. Invalid rule types will be stored but silently never match during evaluation.
 - **Disable error message is wrong.** `repo/policy.go:Disable()` returns "Already active" when the policy is already disabled -- copy-paste from `Enable()`.
 - **No referential integrity for GroupId.** Policies reference Groups by string ID with no foreign key or application-level check. Creating a policy pointing to a non-existent group succeeds silently.
-- **Auth exempted users list is hardcoded.** The list of service accounts that bypass auth checks in `auth.go:AuthHandler()` is a hardcoded string slice, not configurable. Adding or removing exemptions requires a code change and deploy.
+- **No auth exemptions.** `auth.go:AuthHandler()` validates every BasicAuth caller; there is no exempt list. Service accounts that send BasicAuth need a credential the validation provider accepts.
 - **EvaluateRequestSource is non-deterministic with multiple matches.** If multiple `listening_port` policies exist for the same port value, `res[0]` is returned -- but the ordering from the DB query is not guaranteed.

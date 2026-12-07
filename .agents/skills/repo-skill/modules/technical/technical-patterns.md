@@ -157,9 +157,9 @@ Router auth delegates to an external validation provider (`auth.router.delegated
 
 **Gotcha -- Cache is per-port:** The auth cache is initialized lazily and stored in the server context. Each gateway port gets its own server context, so each port has its own auth cache. A user authenticated on port 8080 must re-authenticate on port 8081.
 
-### Exempted Users List
+### BasicAuth on Non-Delegated Ports
 
-`router/auth.go:AuthHandler()` has a **hardcoded list of exempted usernames** that bypass auth validation when auth delegation is NOT enabled. These are service accounts (`capital-scorecard`, `care`, `datum`, `settlements`, etc.). This list is NOT in config -- it's in code. Adding/removing exempted users requires a code change and redeploy.
+On ports without auth delegation, requests without BasicAuth pass through for the backend to authenticate, but any BasicAuth presented is always validated against the external provider (username must match X-Trino-User, `Authorization` is stripped, empty password is rejected). No username is exempt (ISS-3925810). Enforced in `router/auth.go:AuthHandler()`.
 
 ### Trino Health Check Contract
 

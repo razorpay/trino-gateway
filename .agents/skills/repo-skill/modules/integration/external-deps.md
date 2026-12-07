@@ -150,9 +150,9 @@ What trino-gateway calls, how it connects, and what happens when things break.
 
 **Gotcha — No HTTP timeout on auth client:** `auth.go:ValidateFromValidationProvider()` creates `&http.Client{}` with zero timeout. If the validation provider hangs, the proxy request hangs indefinitely. This contrasts with the Trino health check client which has explicit 5s timeouts.
 
-**When auth is triggered:** Only when `isAuthDelegated()` returns true, which calls the internal Policy API (`EvaluateAuthDelegationForClient`). If that policy call fails, delegation is assumed disabled and auth falls through to a secondary path with a hardcoded exempted users list.
+**When auth is triggered:** Only when `isAuthDelegated()` returns true, which calls the internal Policy API (`EvaluateAuthDelegationForClient`). If that policy call fails, delegation is assumed disabled and auth falls through to the non-delegated path.
 
-**Gotcha — Hardcoded exempted users:** When auth delegation is disabled, `auth.go:AuthHandler()` contains a hardcoded list of exempted service accounts (capital-scorecard, care, datum, disputes, etc.) that bypass authentication entirely. Adding new service accounts requires a code change.
+**Gotcha — Non-delegated path:** On ports without auth delegation, requests without BasicAuth pass through for the backend to authenticate, but any BasicAuth presented is always validated against the external provider (username must match X-Trino-User, `Authorization` is stripped, empty password is rejected). No username is exempt (ISS-3925810). Service accounts that send BasicAuth therefore need a credential the validation provider accepts.
 
 ---
 
