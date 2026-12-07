@@ -60,6 +60,11 @@ type authHandlerResult struct {
 
 func runNonDelegatedAuthHandler(t *testing.T, authSvc *fakeAuthService, build func(req *http.Request)) authHandlerResult {
 	t.Helper()
+	return runAuthHandler(t, false, authSvc, build)
+}
+
+func runAuthHandler(t *testing.T, isAuthDelegated bool, authSvc *fakeAuthService, build func(req *http.Request)) authHandlerResult {
+	t.Helper()
 
 	l, err := logger.NewLogger(logger.Config{LogLevel: logger.Warn})
 	if err != nil {
@@ -69,7 +74,7 @@ func runNonDelegatedAuthHandler(t *testing.T, authSvc *fakeAuthService, build fu
 
 	r := &RouterServer{
 		port:             8080,
-		gatewayApiClient: &GatewayApiClient{Policy: &fakePolicyApi{isAuthDelegated: false}},
+		gatewayApiClient: &GatewayApiClient{Policy: &fakePolicyApi{isAuthDelegated: isAuthDelegated}},
 		authService:      authSvc,
 	}
 
@@ -199,4 +204,35 @@ func Test_AuthHandler_NonDelegated_ProviderErrorIsNotProxied(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, res.status)
 	assert.False(t, res.proxied, "request must not reach the backend when validation fails")
+}
+
+// The delegated branch rejects a request that carries no password at all,
+// while the non-delegated branch passes it through. This is the one input on
+// which the two branches diverge, so it pins that the policy flag is honoured.
+func Test_AuthHandler_Delegated_NoCredentialsIsRejected(t *testing.T) {
+	authSvc := &fakeAuthService{}
+
+	res := runAuthHandler(t, true, authSvc, func(req *http.Request) {
+		req.Header.Set("X-Trino-User", "someone@razorpay.com")
+	})
+
+	assert.Equal(t, http.StatusUnauthorized, res.status)
+	assert.False(t, res.proxied, "delegated port must not pass through without a password")
+	assert.Zero(t, res.authCalls)
+}
+
+// A client that sends BasicAuth but no X-Trino-User header fails the principal
+// match before the provider is consulted. This is the first thing a formerly
+// exempt caller hits if it relied on the skip.
+func Test_AuthHandler_NonDelegated_BasicAuthWithoutPrincipalHeaderIsRejected(t *testing.T) {
+	password := testPassword(t)
+	authSvc := &fakeAuthService{validUser: "care", validPassword: password}
+
+	res := runNonDelegatedAuthHandler(t, authSvc, func(req *http.Request) {
+		req.SetBasicAuth("care", password)
+	})
+
+	assert.Equal(t, http.StatusUnauthorized, res.status)
+	assert.False(t, res.proxied, "request must not reach the backend")
+	assert.Zero(t, res.authCalls, "principal mismatch must be rejected before the provider is called")
 }
